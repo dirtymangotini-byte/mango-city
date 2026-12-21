@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Runs one daily world tick in Supabase: pay rent into owners' waiting rent,
-// move every property price a little, and record the day.
+// Runs one daily world tick in Supabase: pay every holder their share of the
+// day's rent and charge their share of running costs, add 2% interest on
+// negative cash, bankrupt anyone below -GBP 5,000, drift every price a little,
+// and record the day.
 //
 // Run by hand:   SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... npm run tick
 //                (or put both values in .env; see .env.example)

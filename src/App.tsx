@@ -74,5 +74,5 @@ export default function App() {
     );
   }
 
-  return <GameScreen key={auth.meId} api={api} meId={auth.meId} />;
+  return <GameScreen key={auth.meId} api={api} meId={auth.meId} onSignedOut={() => void checkSession()} />;
 }
