@@ -87,10 +87,10 @@ export function AuthScreen({ api, onAuthed }: AuthScreenProps) {
 
   const heading = isDemo ? 'Enter the city' : tab === 'signin' ? 'Welcome back' : 'Become a landlord';
   const sub = isDemo
-    ? 'Pick any landlord name. You get $12,000 and a city with three rivals already in it.'
+    ? 'Pick any landlord name. You start with £10,000 and a slice of London: 90 real venues with rivals already on the board.'
     : tab === 'signin'
       ? 'Sign in with your email and password.'
-      : 'Create an account with your email. You start with $12,000 in cash.';
+      : 'Create an account with your email. You start with £10,000 in cash.';
   const submitLabel = busy ? 'One moment…' : isDemo ? 'Start playing' : tab === 'signin' ? 'Sign in' : 'Create account';
 
   return (
@@ -100,21 +100,22 @@ export function AuthScreen({ api, onAuthed }: AuthScreenProps) {
           <BrandMark size={40} />
           <span>Mango City</span>
         </div>
-        <h1>Own a piece of the city.</h1>
+        <h1>Own a piece of London.</h1>
         <p className="auth-lede">
-          Thirty properties. Five districts. One shared board. Buy the best corners, set the rent, and
-          collect the takings as the days go by. The landlord with the highest net worth runs the town.
+          Real venues from OpenStreetMap: cafes, shops, offices, landmarks and stations. Buy shares from 0.1% to
+          100%, collect your slice of the rent every day, upgrade the place, and trade with other landlords.
         </p>
         <ul className="auth-points">
-          <li>Buy any open property on the shared board.</li>
-          <li>Raise or lower the rent, then collect it as the days tick by.</li>
-          <li>Watch rivals move in real time and climb the net worth leaderboard.</li>
+          <li>Buy any slice of 90 real London venues, from 0.1% up to 100%.</li>
+          <li>Earn rent from daily visitors, pay running costs, and upgrade to raise both.</li>
+          <li>Make offers to owners, list shares on the market, and watch prices drift every day.</li>
+          <li>Climb the area, city and world leaderboards as your level and cash cap grow.</li>
         </ul>
         <p className={`mode-note${isDemo ? ' mode-note--demo' : ''}`}>
           <span className="mode-dot" aria-hidden="true" />
           {isDemo
-            ? 'Demo mode: the city lives in this browser only.'
-            : 'Live city: shared with every landlord online.'}
+            ? 'Demo mode: the city and its computer rivals live in this browser only.'
+            : 'Live city: shared with every landlord online, in real time.'}
         </p>
       </section>
 
@@ -159,7 +160,7 @@ export function AuthScreen({ api, onAuthed }: AuthScreenProps) {
               autoFocus={isDemo}
             />
             {isDemo && (
-              <p className="field-hint">Demo rivals: Rita Ricci, Dev Patel and Nora Kim. Pick another name.</p>
+              <p className="field-hint">Demo rivals: Rita Ricci, Dev Patel, Nora Kim, Aiko Tanaka and Marco Silva. Pick another name.</p>
             )}
           </div>
         )}
