@@ -1,18 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Board } from './Board';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark } from './BrandMark';
-import { CityLog } from './CityLog';
-import { Leaderboard } from './Leaderboard';
-import { PropertySheet } from './PropertySheet';
-import { DISTRICTS } from '../game/city';
+import { LeadersView } from './LeadersView';
+import { MapView } from './MapView';
+import { MarketView } from './MarketView';
+import { ProfileView } from './ProfileView';
+import { VenueSheet } from './VenueSheet';
+import { areaOf, formatPct } from '../game/city';
 import { describeError } from '../game/errors';
 import type { GameApi } from '../game/gameApi';
-import { avatarColor, formatMoney, initials, leaderboard } from '../game/rules';
+import { avatarColor, cashCap, formatDayTime, formatMoney, initials, nearestAreaId, shareCost } from '../game/rules';
 import type { CityState } from '../game/types';
+import { upgradesFor } from '../game/upgrades';
+
+type Tab = 'map' | 'market' | 'leaders' | 'profile';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'map', label: 'Map' },
+  { id: 'market', label: 'Market' },
+  { id: 'leaders', label: 'Leaders' },
+  { id: 'profile', label: 'Profile' },
+];
+
+const TAB_ICONS: Record<Tab, string> = {
+  map: 'M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z',
+  market: 'M4 8h16l-1.2 11H5.2L4 8Zm4 0V6a4 4 0 0 1 8 0v2',
+  leaders: 'M8 21h8m-4-4v4M6 4h12v4a6 6 0 0 1-12 0V4Zm12 2h2a3 3 0 0 1-3 3M6 6H4a3 3 0 0 0 3 3',
+  profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8a8 8 0 0 1 16 0',
+};
 
 interface GameScreenProps {
   api: GameApi;
   meId: string;
+  onSignedOut: () => void;
 }
 
 interface Toast {
@@ -21,10 +40,17 @@ interface Toast {
   tone: 'ok' | 'error';
 }
 
-export function GameScreen({ api, meId }: GameScreenProps) {
+export function GameScreen({ api, meId, onSignedOut }: GameScreenProps) {
   const [city, setCity] = useState<CityState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [tab, setTab] = useState<Tab>('map');
+  const [areaId, setAreaId] = useState('soho');
+  const [pin, setPin] = useState(() => {
+    const soho = areaOf('soho');
+    return { lat: soho.lat, lon: soho.lon };
+  });
+  const [radiusKm, setRadiusKm] = useState(1);
+  const [selectedVenueId, setSelectedVenueId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
 
@@ -60,12 +86,16 @@ export function GameScreen({ api, meId }: GameScreenProps) {
     };
   }, [api, refresh]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [tab]);
+
   const notify = useCallback((text: string, tone: Toast['tone']) => {
     const id = ++toastSeq.current;
     setToast({ id, text, tone });
     window.setTimeout(() => {
       setToast((current) => (current && current.id === id ? null : current));
-    }, 3400);
+    }, 3600);
   }, []);
 
   const act = useCallback(
@@ -79,7 +109,7 @@ export function GameScreen({ api, meId }: GameScreenProps) {
         if (successText) notify(successText, 'ok');
       } catch (error) {
         notify(describeError(error), 'error');
-        // The city may have changed under us (for example a rival bought the place first).
+        // The city may have changed under us (another landlord bought or sold first).
         await refresh();
       } finally {
         busyRef.current = false;
@@ -89,9 +119,16 @@ export function GameScreen({ api, meId }: GameScreenProps) {
     [notify, refresh],
   );
 
-  const closeSheet = useCallback(() => setSelectedId(null), []);
+  const pickArea = useCallback((nextAreaId: string) => {
+    const area = areaOf(nextAreaId);
+    setAreaId(nextAreaId);
+    setPin({ lat: area.lat, lon: area.lon });
+  }, []);
 
-  const rows = useMemo(() => (city ? leaderboard(city) : []), [city]);
+  const movePin = useCallback((lat: number, lon: number) => {
+    setPin({ lat, lon });
+    setAreaId(nearestAreaId(lat, lon));
+  }, []);
 
   if (!city) {
     return (
@@ -106,7 +143,7 @@ export function GameScreen({ api, meId }: GameScreenProps) {
               </button>
             </>
           ) : (
-            <p>Opening the city…</p>
+            <p>Opening London…</p>
           )}
         </div>
       </div>
@@ -130,12 +167,12 @@ export function GameScreen({ api, meId }: GameScreenProps) {
     );
   }
 
-  const selected = selectedId !== null ? city.properties.find((p) => p.id === selectedId) : undefined;
-  const owner = selected?.ownerId ? city.players.find((p) => p.id === selected.ownerId) : undefined;
-  const ownedCount = city.properties.filter((p) => p.ownerId !== null).length;
-  const openCount = city.properties.length - ownedCount;
-  const selectedBusy = selected !== undefined && busyKey === `slot:${selected.id}`;
+  const selectedVenue = selectedVenueId ? city.venues.find((v) => v.id === selectedVenueId) : undefined;
+  const venueBusy = busyKey !== null && busyKey.startsWith('venue:');
   const tickBusy = busyKey === 'tick';
+  const cap = cashCap(me.level);
+  const incomingOffers = city.offers.filter((o) => o.status === 'pending' && o.sellerId === me.id).length;
+  const lastTick = city.ticks[0];
 
   return (
     <div className="app">
@@ -146,12 +183,16 @@ export function GameScreen({ api, meId }: GameScreenProps) {
         </div>
 
         <div className="topbar-stats">
-          <span className="chip chip--day" title="The day moves forward with every city tick">
+          <span className="chip chip--day" title="Every daily tick moves the day forward">
             Day {city.day}
           </span>
-          <span className="chip chip--cash" title="Your cash. Collect rent to grow it.">
+          <span className={`chip chip--cash${me.cash < 0 ? ' chip--debt' : ''}`} title={`Your cash. Cash cap at level ${me.level} is ${formatMoney(cap)}.`}>
             <span className="chip-label">Cash</span>
             <span>{formatMoney(me.cash)}</span>
+            <span className="chip-cap">cap {formatMoney(cap)}</span>
+          </span>
+          <span className="chip chip--level" title="Buying property raises your level and your cash cap">
+            Lv {me.level}
           </span>
         </div>
 
@@ -164,7 +205,8 @@ export function GameScreen({ api, meId }: GameScreenProps) {
             type="button"
             className="btn btn--ghost btn--small"
             onClick={() => {
-              void api.signOut();
+              void api.signOut().then(onSignedOut);
+              onSignedOut();
             }}
           >
             Sign out
@@ -172,80 +214,116 @@ export function GameScreen({ api, meId }: GameScreenProps) {
         </div>
       </header>
 
-      <main className="layout">
-        <section className="board-section" aria-labelledby="city-title">
-          <div className="intro">
-            <h1 id="city-title">The city is open.</h1>
-            <p className="intro-text">
-              {openCount} of {city.properties.length} properties are for sale. Tap a tile to buy it, set the
-              rent, or collect the takings.
-            </p>
-          </div>
+      <nav className="tabs-nav" aria-label="Sections">
+        {TABS.map((item) => (
+          <button key={item.id} type="button" aria-current={tab === item.id ? 'page' : undefined} onClick={() => setTab(item.id)}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={TAB_ICONS[item.id]} />
+            </svg>
+            <span>{item.label}</span>
+            {item.id === 'market' && incomingOffers > 0 && <em className="nav-badge">{incomingOffers}</em>}
+          </button>
+        ))}
+      </nav>
 
-          <div className="legend" aria-label="City districts">
-            {DISTRICTS.map((district) => (
-              <span className="legend-item" key={district.id}>
-                <i style={{ background: district.color }} aria-hidden="true" />
-                {district.name}
-              </span>
-            ))}
-          </div>
-
-          <Board
-            properties={city.properties}
-            players={city.players}
+      <main className="main">
+        {tab === 'map' && (
+          <MapView
+            city={city}
             meId={me.id}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
+            areaId={areaId}
+            pin={pin}
+            radiusKm={radiusKm}
+            onArea={pickArea}
+            onPin={movePin}
+            onRadius={setRadiusKm}
+            onSelectVenue={setSelectedVenueId}
           />
+        )}
 
-          {api.mode === 'demo' && (
-            <div className="demo-bar">
-              <p>
-                <strong>Demo mode.</strong> This city lives in this browser only. Connect Supabase to share it
-                with other players.
-              </p>
-              <button
-                type="button"
-                className="btn btn--ghost btn--small demo-tick"
-                disabled={tickBusy}
-                onClick={() => void act('tick', () => api.runTick(), 'A new day begins in Mango City.')}
-              >
-                {tickBusy ? 'Ticking…' : 'Run the daily tick'}
-              </button>
-            </div>
-          )}
-        </section>
+        {tab === 'market' && (
+          <MarketView
+            city={city}
+            meId={me.id}
+            busy={busyKey !== null}
+            onOpenVenue={setSelectedVenueId}
+            onRespondOffer={(offerId, accept) =>
+              void act(
+                `offer:${offerId}`,
+                () => api.respondOffer(offerId, accept),
+                accept ? 'Offer accepted. The shares are yours, tax free.' : 'Offer refused.',
+              )
+            }
+            onCancelOffer={(offerId) => void act(`offer:${offerId}`, () => api.cancelOffer(offerId), 'Offer withdrawn.')}
+            onBuyListing={(listingId) => void act(`listing:${listingId}`, () => api.buyListing(listingId), 'Bought from the marketplace, tax free.')}
+            onCancelListing={(listingId) => void act(`listing:${listingId}`, () => api.cancelListing(listingId), 'Listing cancelled.')}
+          />
+        )}
 
-        <aside className="rail" aria-label="City standings and history">
-          <Leaderboard rows={rows} meId={me.id} />
-          <CityLog ticks={city.ticks} lastTickAt={city.lastTickAt} mode={api.mode} />
-        </aside>
+        {tab === 'leaders' && <LeadersView city={city} meId={me.id} areaId={areaId} onArea={pickArea} />}
+
+        {tab === 'profile' && <ProfileView city={city} meId={me.id} onOpenVenue={setSelectedVenueId} />}
+
+        {api.mode === 'demo' && tab === 'map' && (
+          <div className="demo-bar">
+            <p>
+              <strong>Demo mode.</strong> London, its rivals and your progress live in this browser only. Last tick:{' '}
+              {lastTick ? `day ${lastTick.day}, ${formatDayTime(lastTick.tickedAt)}` : 'not yet'}. Connect Supabase to share one
+              city with every player.
+            </p>
+            <button
+              type="button"
+              className="btn btn--ghost btn--small demo-tick"
+              disabled={tickBusy}
+              onClick={() => void act('tick', () => api.runTick(), 'A new day begins: rent paid, costs charged, prices drifted.')}
+            >
+              {tickBusy ? 'Ticking…' : 'Run the daily tick'}
+            </button>
+          </div>
+        )}
       </main>
 
-      {selected && (
-        <PropertySheet
-          key={selected.id}
-          property={selected}
-          owner={owner}
-          me={me}
-          busy={selectedBusy}
-          onClose={closeSheet}
-          onBuy={() =>
+      {selectedVenue && (
+        <VenueSheet
+          key={selectedVenue.id}
+          city={city}
+          meId={me.id}
+          venue={selectedVenue}
+          busy={venueBusy}
+          onClose={() => setSelectedVenueId(null)}
+          onBuy={(tenths) =>
             void act(
-              `slot:${selected.id}`,
-              () => api.buy(selected.id),
-              `You bought ${selected.name} for ${formatMoney(selected.price)}.`,
+              'venue:buy',
+              () => api.buyShares(selectedVenue.id, tenths),
+              `Bought ${formatPct(tenths)} of ${selectedVenue.name} for ${formatMoney(shareCost(selectedVenue.price, tenths))}.`,
             )
           }
-          onCollect={() =>
+          onSell={(tenths) =>
             void act(
-              `slot:${selected.id}`,
-              () => api.collectRent(selected.id),
-              `Collected ${formatMoney(selected.pendingRent)} from ${selected.name}.`,
+              'venue:sell',
+              () => api.sellShares(selectedVenue.id, tenths),
+              `Sold ${formatPct(tenths)} of ${selectedVenue.name} to the bank.`,
             )
           }
-          onSetRent={(rent) => void act(`slot:${selected.id}`, () => api.setRent(selected.id, rent))}
+          onUpgrade={(upgradeId) => {
+            const def = upgradesFor(selectedVenue.category).find((d) => d.id === upgradeId);
+            void act(`venue:upgrade`, () => api.buyUpgrade(selectedVenue.id, upgradeId), `${def?.name ?? 'Upgrade'} installed at ${selectedVenue.name}.`);
+          }}
+          onList={(tenths, askPrice) =>
+            void act(
+              'venue:list',
+              () => api.createListing(selectedVenue.id, tenths, askPrice),
+              `Listed ${formatPct(tenths)} of ${selectedVenue.name} for ${formatMoney(askPrice)}.`,
+            )
+          }
+          onOffer={(sellerId, tenths, price) => {
+            const seller = city.players.find((p) => p.id === sellerId);
+            void act(
+              'venue:offer',
+              () => api.makeOffer(selectedVenue.id, sellerId, tenths, price),
+              `Offer of ${formatMoney(price)} sent to ${seller?.name ?? 'the owner'}.`,
+            );
+          }}
         />
       )}
 
